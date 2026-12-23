@@ -1,0 +1,4 @@
+# Install after the matching CUDA-enabled torch build; versions depend on the
+# original CUDA/PyTorch/Python environment. See README and upstream MambaAD.
+causal-conv1d
+mamba-ssm

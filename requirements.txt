@@ -1,0 +1,19 @@
+# Install a matched CUDA PyTorch and torchvision build first (see README).
+# Original ADer environment used PyTorch 2.1.2 / torchvision 0.16.2.
+timm==0.8.15dev0
+numpy<2
+Pillow
+einops
+fvcore==0.1.5.post20221221
+pandas
+scipy
+scikit-learn
+scikit-image
+numba
+opencv-python
+matplotlib
+tensorboardX
+tabulate
+numpy-hilbert-curve
+pyzorder
+torch-geometric

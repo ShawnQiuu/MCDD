@@ -10,7 +10,8 @@ venv/
 .ipynb_checkpoints/
 
 # Datasets and checkpoints (not redistributed)
-data/
+/data/mvtec/
+/data/visa/
 datasets/
 *.pth
 *.pt

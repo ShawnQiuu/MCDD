@@ -1,166 +1,209 @@
-# MCDD
+# MCDD: Manifold-Constrained Dynamic Decoupling Learning
 
-**Official code for _Manifold-Constrained Dynamic Decoupling Learning for Unsupervised Multiclass Anomaly Detection_.**
+Official implementation of **Manifold-Constrained Dynamic Decoupling Learning for Unsupervised Multiclass Anomaly Detection**, IEEE Transactions on Instrumentation and Measurement, vol. 74, Art. no. 2546611, 2025.
 
-![IEEE TIM 2025](https://img.shields.io/badge/IEEE%20TIM-2025-00629B)
-![DOI](https://img.shields.io/badge/DOI-10.1109%2FTIM.2025.3602566-00629B)
-![Python 3.10](https://img.shields.io/badge/Python-3.10-3776AB)
-![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C)
-![License MIT](https://img.shields.io/badge/License-MIT-2EA043)
+[IEEE TIM paper](https://doi.org/10.1109/TIM.2025.3602566) | [Dataset preparation](docs/datasets.md) | [Citation](#citation)
 
-MCDD is a unified unsupervised framework for multiclass industrial anomaly detection and localization. A single model is trained on the normal samples of all categories and evaluated on MVTec AD and VisA without per-category retraining.
+MCDD is a feature-reconstruction framework for unified, unsupervised multiclass industrial anomaly detection. One model is trained on normal images from all categories of a dataset, without category-specific retraining. MCDD constrains the normal feature manifold through a frozen ResNet-34 encoder, attentive multiscale refinement and a hybrid global-local reconstruction decoder.
 
----
+## Framework
 
-## 📰 News
+<p align="center">
+  <img src="assets/mcdd_framework.png" alt="MCDD framework with CHAB, NAFE and HPR-Decoder" width="100%">
+</p>
 
-- **2025.09** — Paper published in *IEEE Transactions on Instrumentation and Measurement*, vol. 74, art. 2546611.
-- **Code release in progress** — training/testing scripts, configuration files, and pretrained weights will be uploaded in this repository. The sections below describe the intended interface and are marked `TBD` where the code is not yet available.
+*Architecture from Fig. 2 of the [IEEE TIM paper](https://doi.org/10.1109/TIM.2025.3602566): (a) MCDD, (b) HPR-Decoder, (c) CHAB, and (d) NAFE.*
 
----
+- **CHAB (Cross-Hierarchy Attentive Bottleneck):** refines and aggregates multiscale encoder features with channel-spatial attention and cross-hierarchy fusion.
+- **NAFE (Noise-Augmented Feature Expansion):** upsamples decoder features and injects spatially attention-weighted Gaussian noise during training.
+- **HPR-Decoder (Hybrid Perception Reasoning Decoder):** combines global state-space reasoning with multiscale local graph attention to reconstruct normal features.
 
-## ✨ Overview
+The released model preserves the original feature reconstruction and training logic. In this source, NAFE uses a fixed **noise_std=0.3** and a learnable spatial attention gate. The HPR fusion unit combines its branches by concatenation, 1×1 convolution and residual addition. These implementation details are retained rather than retroactively changing the model to match a textual description or an ablation setting.
 
-Unsupervised multiclass anomaly detection has to reconcile two conflicting requirements: a unified model must generalize across categories, yet it must also localize fine-grained defects precisely. Fixed encoders preserve generalization but allow anomalous features to leak into the reconstruction; adaptive encoders improve fitting but overfit the training categories and lose cross-category transferability. Feature fusion in existing decoders further relies on simple concatenation or addition, which cannot dynamically calibrate cross-hierarchy information.
+## Published results
 
-MCDD resolves this by imposing dual constraints on the normal feature manifold. First, multiscale features from a frozen encoder are refined rather than retrained, so the representation space remains category-agnostic. Second, reconstruction is performed by learnable decoders that are explicitly regularized against overfitting to normal-only training data. The manifold consistency objective keeps projected features close to the frozen encoder features at all three hierarchical levels, so that normal samples stay compact on the manifold while anomalous deviations are pushed away.
+The following values (in %) are transcribed from Table I of the paper. They are the published results, not newly measured results from this reorganized repository.
 
-Three modules implement this design: the Cross-Hierarchy Attentive Bottleneck (CHAB) builds a hybrid-scale base feature with channel–spatial dual-domain attention gating; Noise-Augmented Feature Expansion (NAFE) injects attention-gated learnable Gaussian noise during decoder upsampling; and the Hybrid Perception Reasoning Decoder (HPR-Decoder) combines Visual Mamba long-range dependency modeling with graph attention convolution for local correlation reasoning. The resulting single model reaches competitive multiclass performance with 24.7M parameters and 7.4G FLOPs.
+| Dataset | Image AU-ROC | Image AP | Image F1-max | Pixel AU-ROC | Pixel AP | Pixel F1-max | AU-PRO | mAD-5 | mAD-7 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| MVTec AD | 98.5 | 99.5 | 97.6 | 97.8 | 57.5 | 59.7 | 93.2 | 89.3 | 86.3 |
+| VisA | 94.7 | 95.2 | 90.6 | 98.4 | 39.3 | 44.0 | 91.0 | 83.7 | 79.0 |
 
----
+The paper reports 24.7M parameters and 7.4G FLOPs. Please refer to the paper for the comparison protocol, ablations and per-category results.
 
-## 🏗️ Architecture
+## Code release
 
-```mermaid
-flowchart LR
-    I["Input image<br/>256 x 256"] --> E["Frozen encoder<br/>ResNet-34, first three stages"]
-    E --> F["Multiscale features<br/>F1, F2, F3"]
-    F --> C["CHAB<br/>channel-spatial dual-domain attention<br/>hybrid-scale base feature Fb"]
-    C --> H["HPR-Decoder + NAFE<br/>x3 upsampling stages"]
-    H --> D["Reconstructed features<br/>D1, D2, D3"]
-    D --> A["Pixel anomaly map<br/>+ image-level score"]
-    F -. "manifold consistency" .-> C
-    D -. "manifold consistency" .-> C
-```
+The MVTec AD and VisA model, configurations, dataset preparation, training and evaluation code are available in this repository. The independent release retains the original model computation and experiment settings; it has been statically checked and its dataset/configuration paths have been tested on small fixtures. Full CUDA training and published benchmark reproduction have not been rerun for this release. No dataset, learned MCDD checkpoint, or experiment logs are included.
 
-Inside the HPR-Decoder, each stage runs two parallel branches whose outputs are summed:
-
-```mermaid
-flowchart TB
-    IN["Decoder feature Dj"] --> G["Global branch<br/>bidirectional SSM / Vision Mamba<br/>Hilbert scanning"]
-    IN --> L["Local branch<br/>graph attention convolution"]
-    G --> SUM["Element-wise sum"]
-    L --> SUM
-    SUM --> OUT["Decoder feature Dj+1"]
-```
-
-### Key components
-
-| Module | Design | Role |
-| --- | --- | --- |
-| **CHAB** | Shallow and mid-level features fused by EMA blocks, deep feature added, then refined by global context pooling and cross-channel interaction | Constructs a compact hybrid-scale normal base feature instead of concatenating hierarchy levels |
-| **NAFE** | Pixel-shuffle expansion, spatial attention map from average/max pooling, gated learnable Gaussian noise (`σ = 0.2` in the reported configuration) | Prevents decoder overfitting to normal-only data and suppresses anomalous features passed from the encoder |
-| **HPR-Decoder** | Vision Mamba global branch with Hilbert scanning + graph attention convolution local branch | Captures long-range dependencies and local texture correlations simultaneously for pixelwise localization |
-
-The manifold consistency loss is applied at three hierarchical levels:
-
-```text
-L_manifold(I; θ) = Σ_{i=1..3} || Proj_θ(F_i) - F_i ||²
-```
-
----
-
-## 📊 Results
-
-Reported in the IEEE TIM paper under multiclass training: one model per dataset, trained only on normal images. The full seven-metric tables and per-category results are in the paper.
-
-| Dataset | Image AU-ROC | Image AP | Image F1 max | Pixel AU-ROC | mAD-5 | mAD-7 |
-| --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| MVTec AD | 98.5 | 99.5 | 97.6 | 97.8 | 89.3 | 86.3 |
-| VisA | 94.7 | 95.2 | — | — | 83.7 | 79.0 |
-
-**Efficiency.** 24.7M parameters and 7.4G FLOPs, comparable in size to UniAD (24.5M) while outperforming DiAD and MambaAD on the composite mAD-7 metric.
-
-**Key findings from the ablation study**
-
-- Replacing CHAB with a plain convolutional bottleneck degrades every metric, including a 0.2 drop in image-level AU-ROC.
-- A serialized graph-reasoning variant loses 0.7 on both mAD-5 and mAD-7, confirming the need for hierarchical graph interaction across scales.
-- Noise intensity is decisive: `σ = 0.2` gives the best trade-off, while excessive noise suppresses useful normal structure.
-- Hilbert scanning preserves spatial continuity better than zigzag or random scanning, yielding +0.2 mAD-5 and +0.3 mAD-7.
-
-On VisA, MCDD reports state-of-the-art results in six of nine metrics, including the best image-level AU-ROC and AP. On MVTec AD, pixel-level AP and F1 max exceed MambaAD by 1.2 and 0.5, respectively.
-
----
-
-## 🚀 Quickstart
-
-> **Code release pending.** MCDD is built on the [ADer](https://github.com/zhangzjn/ADer) toolbox and follows its
-> `configs` / `data` / `model` / `trainer` / `util` layout. The commands below describe the intended interface and are
-> **not runnable yet**; they will be finalized together with the code upload.
-
-### 1. Environment
-
-```bash
-git clone https://github.com/ShawnQiuu/MCDD.git
-cd MCDD
-conda create -n mcdd python=3.10 -y
-conda activate mcdd
-pip install -r requirements.txt   # TBD
-```
-
-### 2. Data
-
-Download MVTec AD and VisA and arrange them as described in [docs/datasets.md](docs/datasets.md).
-
-### 3. Train
-
-```bash
-# Multi-class training on all categories of one dataset
-python run.py --config configs/mcdd/mcdd_256_100e.py --gpus 0   # TBD
-```
-
-### 4. Evaluate
-
-```bash
-python run.py --config configs/mcdd/mcdd_256_100e.py --gpus 0 --resume <checkpoint> --test   # TBD
-```
-
-Pretrained checkpoints and reference logs will be released with the code.
-
----
-
-## 🗂️ Repository Structure
+## Repository structure
 
 ```text
 MCDD/
-├── configs/
-│   └── mcdd/
-│       └── mcdd_256_100e.py          # training configuration (TBD)
-├── data/                             # dataset loaders and transforms (from ADer)
 ├── model/
+│   ├── mcdd.py                 # MCDD, CHAB, NAFE and HPR-Decoder
+│   ├── ad_factory.py          # ResNet-34 registration
+│   └── pretrain/              # Place the encoder weights here
+├── configs/
+│   ├── __base__/
 │   └── mcdd/
-│       ├── chab.py                   # cross-hierarchy attentive bottleneck (TBD)
-│       ├── nafe.py                   # noise-augmented feature expansion (TBD)
-│       ├── hpr_decoder.py            # hybrid perception reasoning decoder (TBD)
-│       └── mcdd.py                   # full model assembly (TBD)
-├── loss/                             # manifold consistency and reconstruction losses (TBD)
-├── optim/                            # optimizer and scheduler setup (from ADer)
-├── trainer/                          # training / evaluation loops (from ADer)
-├── util/                             # metrics, logging, visualization (from ADer)
-├── docs/
-│   └── datasets.md
-├── run.py                            # entry point (TBD)
-├── run.sh                            # launch script (TBD)
-├── requirements.txt                  # TBD
-├── LICENSE
-└── README.md
+│       ├── mcdd_mvtec.py
+│       └── mcdd_visa.py
+├── data/
+│   ├── ad_dataset.py
+│   └── gen_benchmark/
+│       ├── mvtec.py
+│       └── visa.py
+├── trainer/
+│   ├── mcdd_trainer.py
+│   └── _base_trainer.py
+├── loss/
+├── optim/
+├── util/
+├── requirements.txt
+├── requirements-cuda.txt
+├── run.py
+└── run.sh
 ```
 
-Entries marked `TBD` are intentionally absent until the code release. The surrounding structure is inherited from ADer so that MCDD can be trained and benchmarked with the same tooling as the other methods in that toolbox.
+## Installation
 
----
+Use a Linux system with an NVIDIA CUDA GPU. The original experiments used a single Tesla V100. If the original training environment is available, reuse it to ensure the same versions of PyTorch, Mamba, CUDA and PyG.
 
-## 📚 Citation
+The upstream ADer setup specifies Python/PyTorch-compatible dependencies including PyTorch 2.1.2, torchvision 0.16.2, CUDA 11.8 and timm 0.8.15.dev0. The following is a starting point rather than a fully validated environment lockfile:
+
+```bash
+conda create -n mcdd python=3.9 -y
+conda activate mcdd
+pip install torch==2.1.2 torchvision==0.16.2 --index-url https://download.pytorch.org/whl/cu118
+pip install -r requirements.txt
+pip install packaging ninja wheel
+pip install causal-conv1d --no-build-isolation
+pip install mamba-ssm --no-build-isolation
+```
+
+For the CUDA extensions, use versions/wheels compatible with the installed PyTorch and CUDA toolkit; check the installation guidance from [Mamba](https://github.com/state-spaces/mamba), [MambaAD](https://github.com/lewandofskee/MambaAD), and [PyTorch Geometric](https://pytorch-geometric.readthedocs.io/). The separate requirements-cuda.txt records those CUDA package dependencies. The versions of compiled extensions used in the original experiments should be recovered from the original environment (e.g., pip freeze) when exact environment reproduction is required. Do not silently upgrade PyTorch to satisfy a newer Mamba release.
+
+The original two configurations use the standard evaluator, not the optional adeval CUDA evaluator.
+
+## Data preparation
+
+Run all commands from the repository root.
+
+### MVTec AD
+
+Download [MVTec AD](https://www.mvtec.com/company/research/datasets/mvtec-ad) and extract its 15 classes to data/mvtec:
+
+```text
+data/mvtec/
+├── bottle/
+│   ├── train/good/
+│   ├── test/good/
+│   ├── test/<defect>/
+│   └── ground_truth/<defect>/
+├── cable/
+└── ...                        # all 15 classes
+```
+
+Generate the original ADer-compatible metadata:
+
+```bash
+python data/gen_benchmark/mvtec.py
+```
+
+### VisA
+
+Download [VisA](https://github.com/amazon-science/spot-diff) and extract the dataset to data/visa, preserving the official paths and split CSV:
+
+```text
+data/visa/
+├── split_csv/
+│   └── 1cls.csv
+├── pcb1/
+├── pcb2/
+└── ...                        # all 12 classes
+```
+
+The metadata generator reads the official 1-class split and retains its train/test assignment and image/mask paths.
+
+```bash
+python data/gen_benchmark/visa.py
+```
+
+Each script creates meta.json in its corresponding dataset directory. The two experiments use a single unified model across all categories.
+
+## Pretrained encoder
+
+Place the ImageNet-pretrained ResNet-34 checkpoint at:
+
+```text
+model/pretrain/resnet34-43635321.pth
+```
+
+```bash
+wget -O model/pretrain/resnet34-43635321.pth https://download.pytorch.org/models/resnet34-43635321.pth
+```
+
+The SHA-256 of the encoder file used in the local source project is:
+
+```text
+436353219a11d07c7c74cf1a686ed3b02f6c954d4c7863e2046822e047c6f246
+```
+
+The encoder is frozen throughout training. The pretrained encoder and learned MCDD checkpoints are not bundled in this repository.
+
+## Training
+
+MVTec AD:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python run.py -c configs/mcdd/mcdd_mvtec.py -m train
+```
+
+VisA:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python run.py -c configs/mcdd/mcdd_visa.py -m train
+```
+
+Alternatively, use the single-GPU launcher:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 bash run.sh mvtec train
+CUDA_VISIBLE_DEVICES=0 bash run.sh visa train
+```
+
+The configurations retain the original experimental settings:
+
+| Setting | MVTec AD | VisA |
+| --- | --- | --- |
+| Input size | 256 × 256 | 256 × 256 |
+| Encoder | Frozen ResNet-34 | Frozen ResNet-34 |
+| Decoder depths | [3, 4, 6, 3] | [3, 4, 6, 3] |
+| Scan type / directions | Hilbert / 2 | Hilbert / 2 |
+| Training / test batch size | 16 / 16 | 16 / 16 |
+| Optimizer | AdamW | AdamW |
+| Learning rate | 0.005 | 0.005 |
+| Weight decay | 1e-4 | 1e-4 |
+| Training epochs | 1500 | 1500 |
+| Random seed | 42 | 42 |
+| Feature loss | Sum of per-level MSE × 5 | Sum of per-level MSE × 5 |
+
+Logs and checkpoints are written to runs/. The trainer saves net.pth (model state dict) and ckpt.pth (including optimizer, scheduler, and training state).
+
+## Evaluation
+
+Set the path to a trained MCDD checkpoint. Use the same dataset configuration as training:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python run.py -c configs/mcdd/mcdd_mvtec.py -m test model.kwargs.checkpoint_path=runs/YOUR_MVTEC_RUN/net.pth
+CUDA_VISIBLE_DEVICES=0 python run.py -c configs/mcdd/mcdd_visa.py -m test model.kwargs.checkpoint_path=runs/YOUR_VISA_RUN/net.pth
+```
+
+To save anomaly visualizations, append vis=True to the corresponding command.
+
+The evaluator reports image- and pixel-level AUROC, AP and F1-max, together with pixel-level AU-PRO. The mAD field in the original implementation is the average of these seven metrics (mAD-7). The paper's mAD-5 can be calculated from the two AUROC values, two AP values and AU-PRO.
+
+## Citation
 
 If you find this work useful, please cite:
 
@@ -169,23 +212,17 @@ If you find this work useful, please cite:
   title   = {Manifold-Constrained Dynamic Decoupling Learning for Unsupervised Multiclass Anomaly Detection},
   author  = {Qiu, Shuang and Zhao, Guangzhe and Wang, Xueping and Yan, Feihu and Lin, Benwang},
   journal = {IEEE Transactions on Instrumentation and Measurement},
+  year    = {2025},
   volume  = {74},
   pages   = {2546611},
-  year    = {2025},
   doi     = {10.1109/TIM.2025.3602566}
 }
 ```
 
----
+## Acknowledgments
 
-## 🙏 Acknowledgements
+The training and evaluation framework is adapted from [ADer](https://github.com/zhangzjn/ADer), and the state-space scanning and decoder implementation build on [MambaAD](https://github.com/lewandofskee/MambaAD). We thank their authors and the authors of the underlying Mamba, GAT, EMA, ConvNeXt and ResNet components. See NOTICE.md for source provenance.
 
-This repository is built on [**ADer**](https://github.com/zhangzjn/ADer), an open-source visual anomaly detection toolbox based on PyTorch. We thank the ADer authors for releasing a reproducible multiclass benchmark framework; the data pipeline, trainer, and evaluation utilities of MCDD follow its conventions.
+## License
 
-We also thank the maintainers of [MVTec AD](https://www.mvtec.com/company/research/datasets/mvtec-ad) and [VisA](https://github.com/amazon-science/spot-diff) for making their datasets publicly available, and the authors of Vision Mamba and graph attention convolution for their open implementations.
-
----
-
-## 📄 License
-
-Released under the [MIT License](LICENSE). ADer-derived components remain subject to the terms of their original repository.
+See the repository's [MIT License](LICENSE) for MCDD's original contributions and [NOTICE.md](NOTICE.md) for upstream source provenance and applicable third-party terms. The paper figure is credited to the published IEEE TIM article; its inclusion does not change the article or figure's applicable rights.
